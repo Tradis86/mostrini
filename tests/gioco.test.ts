@@ -7,7 +7,7 @@ import {
   festeggia, tutteLeMedaglie, catalogoCompleto, rarita, comune, nellAcqua, nellErba, pesca, acquaVicina, CATTURA_RARITA,
 } from '../hooks/gioco.tsx'
 import type { Stato } from '../hooks/gioco.tsx'
-import { DISEGNI, svgPer } from '../hooks/grafica.ts'
+import { DISEGNI, svgPer, misureDi, riempie } from '../hooks/grafica.ts'
 
 test('la mappa è rettangolare e ogni specie ha una mossa', () => {
   for (const m of MONDI) for (const riga of m.mappa) expect(riga.length).toBe(MAPPA[0]!.length)
@@ -538,6 +538,11 @@ test('in lotta le mosse si animano: chi attacca si muove, sul colpito l\'effetto
   expect(disegno.animato).toBe(true)
   expect(disegno.source).toContain('SBAM!')
   expect(disegno.source).toContain('animateTransform')
+  // fermo o animato, il pannello riceve le stesse misure: lo schermo non cambia grandezza;
+  // nel riquadro animato il disegno riempie il riquadro, senza misure sue
+  expect(misureDi(disegno.source)).toEqual({ largo: 512, alto: 320 })
+  expect(misureDi(svgPer(s).source)).toEqual(misureDi(disegno.source))
+  expect(riempie(disegno.source)).toMatch(/^<svg [^>]*viewBox="0 0 640 400" width="100%" height="100%"/)
   // un tasto che non cambia niente lascia l'animazione, uno che cambia qualcosa la toglie
   expect(tasto(turno, { key: 'x' })).toBe(turno)
   expect(tasto(turno, { key: 'down' }).colpi).toBeUndefined()

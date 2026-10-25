@@ -1850,6 +1850,22 @@ export function svgCatalogo(s: Stato): string {
   return svg(640, 614, corpo)
 }
 
+// Le misure scritte nell'SVG (512 x 320 la lotta, 512 x 256 la mappa, e così via): il pannello le
+// riceve esplicite per ogni disegno, fermo o animato, così lo schermo resta grande uguale.
+const MISURE = /^<svg ([^>]*?)width="(\d+)" height="(\d+)"/
+
+export function misureDi(source: string): { largo: number; alto: number } | null {
+  const m = MISURE.exec(source)
+
+  return m ? { largo: Number(m[2]), alto: Number(m[3]) } : null
+}
+
+// Il disegno animato senza misure proprie: riempie il riquadro interattivo che lo contiene,
+// scalato senza deformarsi, qualunque misura il pannello gli dia.
+export function riempie(source: string): string {
+  return source.replace(MISURE, '<svg $1width="100%" height="100%"')
+}
+
 // animato: il disegno contiene un'animazione, e il pannello deve mostrarlo in modo interattivo perché parta.
 export function svgPer(s0: Stato): { source: string; alt: string; animato?: boolean } {
   // Uno stato di una versione precedente può non avere mondo e box.

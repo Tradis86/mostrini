@@ -5,6 +5,7 @@ import {
   articoli, probCattura, allievi, vinteIn, medaglia, squadraCapo, contiCatalogo, numeroVoce, FORME,
   muoviInPalestra, casellaSalone, postoSfidante, saloneLargo, TAPPETO, ANELLO, fortiContro, deboliContro, BIO,
   festeggia, tutteLeMedaglie, catalogoCompleto, rarita, comune, nellAcqua, nellErba, pesca, acquaVicina, CATTURA_RARITA,
+  mossaNemico, scrignoIn, MONETE_SCRIGNO,
 } from '../hooks/gioco.tsx'
 import type { Stato } from '../hooks/gioco.tsx'
 import { DISEGNI, svgPer, misureDi, riempie } from '../hooks/grafica.ts'
@@ -467,6 +468,9 @@ test('ogni disegno sta nel limite del pannello', () => {
       expect(lotta.animato).toBe(true)
       disegni.push(lotta)
     }
+    // la sfera che trema e si apre, poi un critico; e la scena della cattura riuscita
+    disegni.push(svgPer({ ...base, mondo, modo: 'lotta', squadra: [forte], nemico: forte, lancio: true, colpi: [{ chi: 'io', mossa: 'sfera', sfera: 4, scosse: 2 }, { chi: 'nemico', mossa: 'fuoco', critico: true }] }))
+    disegni.push(svgPer({ ...base, mondo, cattura: { sp: forte.sp, evo: 2, sfera: 4, dove: 'box' } }))
   })
   for (const d of disegni) {
     expect(d.source.startsWith('<svg')).toBe(true)
@@ -550,6 +554,91 @@ test('in lotta le mosse si animano: chi attacca si muove, sul colpito l\'effetto
   expect(tasto({ ...s, scelta: 0 }, { key: '1' }).colpi?.[0]).toEqual({ chi: 'io', mossa: 'botta' })
 })
 
+test('la mossa del tipo può mancare, ogni colpo può essere critico, gli allenatori sono furbi', () => {
+  let s = { ...scegliIniziale(statoIniziale(), 0), x: 4, y: 2 }
+  s = muovi(s, 1, 0, inFila(0.01, 0.5))
+  s = { ...s, nemico: { ...s.nemico!, hp: 999 } }
+  // 0.95: la Fiammata va a vuoto, niente danni, e il colpo si anima come mancato
+  const vuoto = azione(s, 1, inFila(0.95))
+  expect(vuoto.nemico!.hp).toBe(999)
+  expect(vuoto.colpi![0]).toEqual({ chi: 'io', mossa: 'fuoco', mancato: true })
+  expect(vuoto.log.join(' ')).toContain('manca il bersaglio')
+  expect(svgPer(vuoto).source).toContain('Mancato!')
+  // la Botta non manca mai
+  expect(azione(s, 0, inFila(0.95)).nemico!.hp).toBeLessThan(999)
+  // 0.5 va a segno, 0.01 è critico: il 50% in più
+  const normale = 999 - azione(s, 1, inFila(0.5, 0.5, 0.5)).nemico!.hp
+  const critico = azione(s, 1, inFila(0.5, 0.01, 0.5))
+  expect(critico.colpi![0]).toEqual({ chi: 'io', mossa: 'fuoco', critico: true })
+  expect(Math.abs(999 - critico.nemico!.hp - normale * 1.5)).toBeLessThanOrEqual(1)
+  expect(critico.log.join(' ')).toContain('Colpo critico!')
+  expect(svgPer(critico).source).toContain('CRITICO!')
+  // il selvatico tira a caso; l'allenatore usa la mossa del tipo se non è svantaggiata
+  const contro = { ...s, nemico: { sp: 'germoglio', lvl: 5, xp: 0, hp: 20 }, squadra: [{ sp: 'gelino', lvl: 5, xp: 0, hp: 20 }] }
+  expect(mossaNemico(contro, () => 0.9)).toBe('botta')
+  expect(mossaNemico({ ...contro, allenatore: { nome: 'Ranger Bruno', squadra: [] } }, () => 0.9)).toBe('erba')
+  // contro un fuoco l'erba è svantaggiata: anche l'allenatore tira a caso
+  const sfavorito = { ...contro, squadra: [{ sp: 'braciotto', lvl: 5, xp: 0, hp: 20 }], allenatore: { nome: 'Ranger Bruno', squadra: [] } }
+  expect(mossaNemico(sfavorito, () => 0.9)).toBe('botta')
+})
+
+test('la sfera vola, trema e si apre; se prende il Mostrino arriva la scena PRESO!', () => {
+  const s = { ...scegliIniziale(statoIniziale(), 0), modo: 'lotta' as const, nemico: { sp: 'zampetto', lvl: 3, xp: 0, hp: 20 } }
+  const p = probCattura(s, s.nemico, 0)
+  // sfuggita per un soffio: due scosse, poi il nemico risponde
+  const quasi = lancia(s, 0, inFila(p + 0.01))
+  expect(quasi.modo).toBe('lotta')
+  expect(quasi.colpi![0]).toEqual({ chi: 'io', mossa: 'sfera', sfera: 0, scosse: 2 })
+  expect(quasi.colpi![1]!.chi).toBe('nemico')
+  expect(quasi.log.join(' ')).toContain('C\'eri quasi')
+  expect(svgPer(quasi).animato).toBe(true)
+  // ben lontana: la sfera si apre subito
+  expect(lancia(s, 0, inFila(0.99)).colpi![0]!.scosse).toBe(0)
+  // presa: si torna sulla mappa con la scena della cattura, animata
+  const preso = lancia(s, 0, inFila(0))
+  expect(preso.modo).toBe('mappa')
+  expect(preso.cattura).toEqual({ sp: 'zampetto', evo: 0, sfera: 0, dove: 'squadra' })
+  const scena = svgPer(preso)
+  expect(scena.animato).toBe(true)
+  expect(scena.source).toContain('PRESO!')
+  expect(scena.source).toContain('Hai catturato Zampetto!')
+  expect(scena.source.length).toBeLessThan(131072)
+  expect(tasto(preso, { key: 'x' }).cattura).toBeNull()
+})
+
+test('ogni mondo nasconde tre scrigni: si aprono camminandoci sopra, una volta sola', () => {
+  MONDI.forEach(m => {
+    const vie = raggiungibili(m.mappa)
+    expect(m.tesori.length).toBe(3)
+    for (const [x, y] of m.tesori) {
+      expect(['.', ',']).toContain(m.mappa[y]![x])
+      expect(vie.has(x + ',' + y)).toBe(true)
+    }
+  })
+  // nella Prateria lo scrigno delle sfere è in (7,1): ci si arriva da (6,1)
+  let s = { ...scegliIniziale(statoIniziale(), 0), x: 6, y: 1 }
+  expect(scrignoIn(s, 7, 1)).toBe(0)
+  const scrigni = (x: Stato) => svgPer(x).source.split('fill="#a8642c"').length - 1
+  expect(scrigni(s)).toBe(3)
+  const sfere = s.sfere[0]!
+  s = muovi(s, 1, 0, () => 0.01)
+  // aprire lo scrigno prende il posto dell'incontro nell'erba
+  expect(s.modo).toBe('mappa')
+  expect(s.sfere[0]).toBe(sfere + 3)
+  expect(s.tesori).toEqual(['0:0'])
+  expect(s.log.at(-1)).toContain('(1/3 della Prateria)')
+  expect(scrignoIn(s, 7, 1)).toBeNull()
+  expect(scrigni(s)).toBe(2)
+  // ripassandoci non si apre più
+  const ancora = muovi(muovi(s, -1, 0, () => 0.5), 1, 0, () => 0.5)
+  expect(ancora.sfere[0]).toBe(sfere + 3)
+  // il terzo è di monete, di più nei mondi avanti
+  const monete = muovi({ ...s, mondo: 4, x: 1, y: 7 }, 0, 1, () => 0.5)
+  expect(monete.monete).toBe(s.monete + MONETE_SCRIGNO * 5)
+  // gli scrigni aperti restano nel salvataggio
+  expect(normalizza(s).tesori).toEqual(['0:0'])
+})
+
 test('i tipi si battono a vicenda in cerchio, tutti in equilibrio', () => {
   // acqua batte fuoco: +10% per l'acqua, -5% per il fuoco che attacca l'acqua
   expect(efficacia('acqua', 'fuoco')).toBe(1.1)
@@ -603,6 +692,10 @@ test('squadra di 3 al massimo, le catture in più vanno nel box', () => {
   }
   expect(s.squadra.length).toBe(3)
   expect(s.box.map(m => m.sp)).toEqual(['ondina'])
+  // la scena della cattura dice dove va, e un tasto la chiude
+  expect(s.cattura).toEqual({ sp: 'ondina', evo: 0, sfera: 0, dove: 'box' })
+  s = tasto(s, { key: 'x' })
+  expect(s.cattura).toBeNull()
   // B, poi 1 sceglie Ondina nel box, poi 2 fa uscire Piumino
   s = apriScambio(s)
   s = tasto(s, { key: '1' })

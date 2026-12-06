@@ -221,6 +221,8 @@ export type Mondo = {
   forti: Tipo[]
   deboli: Tipo[]
   palestra: { capo: string; tipo: Tipo; medaglia: string }
+  // dove sono nascosti i tre scrigni del mondo (x, y): sfere, cure e monete
+  tesori: [number, number][]
 }
 
 export const MONDI: Mondo[] = [
@@ -233,6 +235,7 @@ export const MONDI: Mondo[] = [
     forti: ['erba', 'normale'],
     deboli: ['ghiaccio', 'spettro'],
     palestra: { capo: 'Capopalestra Flora', tipo: 'erba', medaglia: 'Medaglia Foglia' },
+    tesori: [[7, 1], [18, 4], [1, 8]],
     mappa: [
       '####################',
       '#....,,,,,,.G..~~~~#',
@@ -255,6 +258,7 @@ export const MONDI: Mondo[] = [
     forti: ['ghiaccio', 'roccia'],
     deboli: ['fuoco', 'erba'],
     palestra: { capo: 'Capopalestra Brina', tipo: 'ghiaccio', medaglia: 'Medaglia Cristallo' },
+    tesori: [[13, 1], [1, 6], [18, 8]],
     mappa: [
       '####################',
       '#G..,,,,,..##,,,,,P#',
@@ -277,6 +281,7 @@ export const MONDI: Mondo[] = [
     forti: ['fuoco', 'terra'],
     deboli: ['acqua', 'ghiaccio'],
     palestra: { capo: 'Capopalestra Ambra', tipo: 'terra', medaglia: 'Medaglia Duna' },
+    tesori: [[12, 2], [18, 6], [1, 8]],
     mappa: [
       '####################',
       '#R..,,,,,....,,,,,G#',
@@ -299,6 +304,7 @@ export const MONDI: Mondo[] = [
     forti: ['veleno', 'acqua'],
     deboli: ['fuoco', 'roccia'],
     palestra: { capo: 'Capopalestra Ortica', tipo: 'veleno', medaglia: 'Medaglia Miasma' },
+    tesori: [[17, 3], [8, 5], [18, 8]],
     mappa: [
       '####################',
       '#G..,,,~~~,,,,..,,R#',
@@ -321,6 +327,7 @@ export const MONDI: Mondo[] = [
     forti: ['spettro', 'roccia'],
     deboli: ['normale', 'erba'],
     palestra: { capo: 'Capopalestra Corvino', tipo: 'spettro', medaglia: 'Medaglia Eclisse' },
+    tesori: [[14, 2], [18, 7], [1, 8]],
     mappa: [
       '####################',
       '#G..,,,,#,,,,,,,,,R#',
@@ -491,6 +498,7 @@ export function normalizza(salvato: Partial<Stato>): Stato {
     catalogoVista: null,
     evoluzioni: [],
     feste: [],
+    cattura: null,
     pesca: null,
     colpi: undefined,
     sfere: caselle(salvato.sfere, salvato.megaSfere, 5),
@@ -772,6 +780,36 @@ export function casellaDi(s: Stato, x: number, y: number): string | undefined {
   return t
 }
 
+// ---------- Scrigni ----------
+
+// Il numero dello scrigno ancora chiuso in una casella del mondo, se c'è.
+export function scrignoIn(s: Stato, x: number, y: number): number | null {
+  const k = MONDI[s.mondo]!.tesori.findIndex(([tx, ty]) => tx === x && ty === y)
+
+  return k >= 0 && !s.tesori?.includes(`${s.mondo}:${k}`) ? k : null
+}
+
+export const scrigniAperti = (s: Stato, mondo = s.mondo) => MONDI[mondo]!.tesori.filter((_, k) => s.tesori?.includes(`${mondo}:${k}`)).length
+
+// Ogni mondo nasconde tre scrigni, che si aprono camminandoci sopra, una volta sola: il primo ha tre
+// sfere del mondo, il secondo due cure del mondo, il terzo un mucchietto di monete.
+export const MONETE_SCRIGNO = 50
+
+function apriScrigno(s: Stato, k: number): Stato {
+  const m = s.mondo
+  const n = { ...s, tesori: [...(s.tesori ?? []), `${m}:${k}`] }
+  const quanti = `(${scrigniAperti(n)}/${MONDI[m]!.tesori.length} ${MONDI[m]!.del})`
+  if (k === 0) {
+    return conLog({ ...n, sfere: s.sfere.map((q, j) => (j === m ? Math.min(SFERE_MAX, q + 3) : q)) }, `Uno scrigno! Dentro ci sono 3 ${SFERE[m]!.plurale}. ${quanti}`)
+  }
+  if (k === 1) {
+    return conLog({ ...n, cure: s.cure.map((q, j) => (j === m ? Math.min(CURE_MAX, q + 2) : q)) }, `Uno scrigno! Dentro ci sono 2 ${CURE[m]!.plurale}. ${quanti}`)
+  }
+  const monete = MONETE_SCRIGNO * (m + 1)
+
+  return conLog({ ...n, monete: s.monete + monete }, `Uno scrigno! Dentro ci sono ${monete} monete. ${quanti}`)
+}
+
 export function muovi(s: Stato, dx: number, dy: number, rnd: () => number = Math.random): Stato {
   const nx = s.x + dx
   const ny = s.y + dy
@@ -790,6 +828,8 @@ export function muovi(s: Stato, dx: number, dy: number, rnd: () => number = Math
       `Il bioma qui: ${affinita(mondo)}.`,
     )
   }
+  const scrigno = scrignoIn(s, nx, ny)
+  if (scrigno !== null) return apriScrigno(n, scrigno)
   // Nell'erba alta spuntano Mostrini selvatici, e a volte un allenatore; sul sentiero solo gli allenatori.
   if (t === ',' && rnd() < 0.14) return rnd() > 0.85 ? sfida(n, rnd) : incontro(n, rnd)
   if (t === '.' && rnd() < 0.02) return sfida(n, rnd)
@@ -797,11 +837,36 @@ export function muovi(s: Stato, dx: number, dy: number, rnd: () => number = Math
   return n
 }
 
+// Un colpo su dodici è critico e fa il 50% in più. La mossa del tipo va a segno nove volte su dieci,
+// la Botta sempre: è più debole, ma sicura.
+export const CRITICO = 1 / 12
+export const PRECISIONE_MOSSA = 0.9
+
 function danno(a: Mostrino, d: Mostrino, potenza: number, tipo: Tipo, mondo: number, rnd: () => number) {
   const eff = efficacia(tipo, SPECIE[d.sp].tipo)
-  const val = Math.max(1, Math.round(((atk(a) * potenza) / 10) * eff * bioma(mondo, tipo) * (0.85 + rnd() * 0.3)))
+  const critico = rnd() < CRITICO
+  const val = Math.max(1, Math.round(((atk(a) * potenza) / 10) * eff * bioma(mondo, tipo) * (critico ? 1.5 : 1) * (0.85 + rnd() * 0.3)))
 
-  return { val, eff }
+  return { val, eff, critico }
+}
+
+type Mossa = Tipo | 'botta'
+type Colpo = NonNullable<Stato['colpi']>[number]
+
+// Un attacco con la Botta o con la mossa del tipo: quanto toglie, cosa dice il registro,
+// e il colpo da animare (con critico o mancato quando succede).
+function colpisci(a: Mostrino, d: Mostrino, mossa: Mossa, chi: Colpo['chi'], mondo: number, rnd: () => number) {
+  const nomeMossa = mossa === 'botta' ? 'Botta' : MOSSA[mossa]
+  if (mossa !== 'botta' && rnd() >= PRECISIONE_MOSSA) {
+    return { val: 0, colpo: { chi, mossa, mancato: true }, testo: `${nome(a)} usa ${nomeMossa}, ma manca il bersaglio!` }
+  }
+  const { val, eff, critico } = danno(a, d, mossa === 'botta' ? 5 : 7, mossa === 'botta' ? 'normale' : mossa, mondo, rnd)
+
+  return {
+    val,
+    colpo: critico ? { chi, mossa, critico: true } : { chi, mossa },
+    testo: `${nome(a)} usa ${nomeMossa}: -${val} PS.${critico ? ' Colpo critico!' : ''}${nota(eff)}`,
+  }
 }
 
 function nota(eff: number) {
@@ -811,16 +876,23 @@ function nota(eff: number) {
   return ''
 }
 
+// Il selvatico sceglie a caso tra Botta e mossa del tipo. Gli allenatori sono più furbi: usano la mossa
+// del tipo ogni volta che non è svantaggiata contro il tuo Mostrino. I Mostrini normali usano la Botta.
+export function mossaNemico(s: Stato, rnd: () => number): Mossa {
+  const tipo = SPECIE[s.nemico!.sp]!.tipo
+  if (tipo === 'normale') return 'botta'
+  const furbo = !!s.allenatore && efficacia(tipo, SPECIE[s.squadra[0]!.sp]!.tipo) >= 1
+
+  return furbo || rnd() < 0.5 ? tipo : 'botta'
+}
+
 function turnoNemico(s: Stato, rnd: () => number): Stato {
   const nem = s.nemico!
   const io = s.squadra[0]
-  const tipoMossa: Tipo = rnd() < 0.5 ? SPECIE[nem.sp].tipo : 'normale'
-  const nomeMossa = tipoMossa === 'normale' ? 'Botta' : MOSSA[tipoMossa]
-  const { val, eff } = danno(nem, io, tipoMossa === 'normale' ? 5 : 7, tipoMossa, s.mondo, rnd)
-  const hp = Math.max(0, io.hp - val)
+  const c = colpisci(nem, io, mossaNemico(s, rnd), 'nemico', s.mondo, rnd)
+  const hp = Math.max(0, io.hp - c.val)
   const squadra = [{ ...io, hp }, ...s.squadra.slice(1)]
-  const colpi = [...(s.colpi ?? []), { chi: 'nemico' as const, mossa: nomeMossa === 'Botta' ? ('botta' as const) : tipoMossa }]
-  let n = conLog({ ...s, squadra, colpi }, `${nome(nem)} usa ${nomeMossa}: -${val} PS.${nota(eff)}`)
+  let n = conLog({ ...s, squadra, colpi: [...(s.colpi ?? []), c.colpo] }, c.testo)
   if (hp > 0) return n
   // chi entra al posto dell'esausto non deve sembrare colpito
   n = { ...n, colpi: undefined }
@@ -946,20 +1018,27 @@ export function lancia(s: Stato, i: number, rnd: () => number = Math.random): St
   if (s.allenatore) return conLog({ ...s, zaino: null }, `Non puoi catturare i Mostrini di ${s.allenatore.nome}!`)
   if ((s.sfere[i] ?? 0) <= 0) return conLog(s, `Non hai ${sf.plurale}: comprale al negozio del Centro cure (M).`)
   const n = { ...s, lancio: false, zaino: null, sfere: s.sfere.map((q, j) => (j === i ? q - 1 : q)) }
-  if (rnd() < probCattura(s, nem, i)) {
+  const p = probCattura(s, nem, i)
+  const r = rnd()
+  if (r < p) {
     const preso = { ...nem, hp: maxHp(nem) }
     const pieno = n.squadra.length >= SQUADRA_MAX
-    const r = registra({ ...n, modo: 'mappa', nemico: null }, nem)
-    const fine = pieno ? { ...r.s, box: [...r.s.box, preso] } : { ...r.s, squadra: [...r.s.squadra, preso] }
+    const reg = registra({ ...n, modo: 'mappa', nemico: null }, nem)
+    const fine = pieno ? { ...reg.s, box: [...reg.s.box, preso] } : { ...reg.s, squadra: [...reg.s.squadra, preso] }
+    // la scena della cattura: la sfera trema tre volte e si chiude con un click
+    const cattura = { sp: nem.sp, evo: stadio(nem), sfera: i, dove: pieno ? ('box' as const) : ('squadra' as const) }
 
     return conLog(
-      fine,
+      { ...fine, cattura },
       `Preso con la ${sf.nome}! ${nome(nem)} è tuo.${pieno ? ' Squadra piena: va nel box (B per scambiare).' : ' Entra in squadra.'}`,
-      ...r.righe,
+      ...reg.righe,
     )
   }
+  // Prima di aprirsi la sfera trema: più ci sei andato vicino, più scosse (da 0 a 2).
+  const scosse = r < p + (1 - p) / 3 ? 2 : r < p + (2 * (1 - p)) / 3 ? 1 : 0
+  const lanciata = { ...n, lancio: true, lanciata: i, colpi: [{ chi: 'io' as const, mossa: 'sfera' as const, sfera: i, scosse }] }
 
-  return turnoNemico(conLog({ ...n, lancio: true, lanciata: i }, `${nome(nem)} è uscito dalla ${sf.nome}!`), rnd)
+  return turnoNemico(conLog(lanciata, `${nome(nem)} è uscito dalla ${sf.nome}!${scosse === 2 ? ' C\'eri quasi!' : ''}`), rnd)
 }
 
 // Le caselle dello zaino che hanno almeno un oggetto: lo zaino aperto le numera da 1.
@@ -991,12 +1070,9 @@ export function azione(s0: Stato, i: number, rnd: () => number = Math.random): S
   const io = s.squadra[0]
   const nem = s.nemico!
   if (i === 0 || i === 1) {
-    const tipo: Tipo = i === 0 ? 'normale' : SPECIE[io.sp].tipo
-    const nomeMossa = i === 0 ? 'Botta' : MOSSA[tipo]
-    const { val, eff } = danno(io, nem, i === 0 ? 5 : 7, tipo, s.mondo, rnd)
-    const hp = Math.max(0, nem.hp - val)
-    const colpi = [{ chi: 'io' as const, mossa: i === 0 ? ('botta' as const) : tipo }]
-    const n = conLog({ ...s, nemico: { ...nem, hp }, colpi }, `${nome(io)} usa ${nomeMossa}: -${val} PS.${nota(eff)}`)
+    const c = colpisci(io, nem, i === 0 ? 'botta' : SPECIE[io.sp].tipo, 'io', s.mondo, rnd)
+    const hp = Math.max(0, nem.hp - c.val)
+    const n = conLog({ ...s, nemico: { ...nem, hp }, colpi: [c.colpo] }, c.testo)
 
     return hp === 0 ? vittoria(n, rnd) : turnoNemico(n, rnd)
   }
@@ -1311,6 +1387,7 @@ function tastoGioco(s: Stato, k: ClientKeyEvent): Stato {
   const key = k.key.toLowerCase()
   // Mentre si guarda un'evoluzione o una festa, un tasto qualsiasi passa alla prossima (o torna al gioco).
   if (s.evoluzioni && s.evoluzioni.length > 0) return { ...s, evoluzioni: s.evoluzioni.slice(1) }
+  if (s.cattura) return { ...s, cattura: null }
   if (s.feste && s.feste.length > 0) return { ...s, feste: s.feste.slice(1) }
   if (s.modo === 'inizio') {
     const i = ['1', '2', '3'].indexOf(key)
@@ -1576,6 +1653,24 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
     )
   }
 
+  // La cattura riuscita: nell'app desktop la sfera trema tre volte e si chiude, qui il racconto.
+  if (s.cattura) {
+    const preso = nomeForma(s.cattura.sp, s.cattura.evo)
+
+    return (
+      <Box flexDirection="column">
+        {testa}
+        <Box flexDirection="column" marginTop={1}>
+          {!grafica && <Text mono color={COLORE_SFERA[s.cattura.sfera]}>  ◓ ... una ... due ... tre ... click!</Text>}
+          <Text mono bold color={COL.io}>Preso! {preso} è tuo.</Text>
+          <Text mono>{s.cattura.dove === 'box' ? 'Squadra piena: va nel box (B per scambiare).' : 'Entra in squadra.'}</Text>
+        </Box>
+        {registro}
+        <Text mono dimColor>Premi un tasto per continuare</Text>
+      </Box>
+    )
+  }
+
   // Le feste: tutte le medaglie, il catalogo completo. Nell'app desktop c'è l'animazione, qui il racconto.
   const festa = !evo ? s.feste?.[0] : undefined
   if (festa) {
@@ -1812,6 +1907,7 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
     const celle = riga.split('').map((_, x) => {
       const t = casellaDi(s, x, y)
       if (x === s.x && y === s.y) return <Text mono key={'c' + x} bold color={COL.io}>@ </Text>
+      if (scrignoIn(s, x, y) !== null) return <Text mono key={'c' + x} bold color="#ffd84c">$ </Text>
       if (t === '#') return <Text mono key={'c' + x} color={COL.albero}>^^</Text>
       if (t === ',') return <Text mono key={'c' + x} color={COL.erba}>,,</Text>
       if (t === '~' && s.pesca?.x === x && s.pesca.y === y) return <Text mono key={'c' + x} bold color="#ff6b6b">o~</Text>
@@ -1905,6 +2001,7 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
         <Text mono dimColor>
           Bioma {MONDI[s.mondo]!.nome}: {affinita(s.mondo)} · Lv {MONDI[s.mondo]!.lvlMin}-{MONDI[s.mondo]!.lvlMax} · Palestra (G){' '}
           {medaglia(s, s.mondo) ? `vinta: ${MONDI[s.mondo]!.palestra.medaglia}` : vinteIn(s, s.mondo) < allievi(s.mondo) ? `${vinteIn(s, s.mondo)}/${allievi(s.mondo)} allievi` : `tocca a ${MONDI[s.mondo]!.palestra.capo}`}
+          {` · Scrigni ${scrigniAperti(s)}/${MONDI[s.mondo]!.tesori.length}`}
         </Text>
       )}
       {!s.scambio && !s.negozio && !s.zaino && <Text mono dimColor>Frecce/WASD muovi · Q capofila · B box · L catalogo · C cure ({somma(s.cure)}) · F pesca · P menu{portaleAperto(s) ? ' · portale aperto' : ''}</Text>}

@@ -2,7 +2,7 @@ import type { Mostrino, Stato } from '../types'
 import type { Rarita } from './gioco.tsx'
 import {
   SPECIE, MONDI, INIZIALI, maxHp, casellaDi, nome, stadio, vociCatalogo, VERSIONE, COLORE_SFERA, SCONOSCIUTO,
-  COLORE_RARITA, rarita, raroDel, formaDi,
+  COLORE_RARITA, rarita, raroDel, formaDi, SFERE, scrignoIn,
   FORME, PER_PAGINA_CATALOGO, paginaCatalogo, nomeForma, numeroVoce, BIO, fortiContro, deboliContro, LIVELLI_EVO, saloneLargo, SALONE_ALTO, TAPPETO, casellaSalone,
 } from './gioco.tsx'
 
@@ -939,6 +939,21 @@ export function svgMappa(s: Stato): string {
       else corpo += usa('s' + v, x, y)
     }),
   )
+  // gli scrigni ancora chiusi: una cassetta di legno col bordo d'oro e una scintilla sopra
+  MONDI[s.mondo]!.tesori.forEach(([x, y]) => {
+    if (scrignoIn(s, x, y) === null) return
+    const px = x * T + 8
+    const py = y * T + 12
+    corpo +=
+      `<ellipse cx="${px + 8}" cy="${py + 15}" rx="9" ry="2.5" fill="${NERO}" opacity="0.3"/>` +
+      `<rect x="${px - 1}" y="${py - 1}" width="18" height="16" fill="${NERO}"/>` +
+      `<rect x="${px}" y="${py}" width="16" height="14" fill="#a8642c"/>` +
+      `<rect x="${px}" y="${py}" width="16" height="5" fill="#c8843c"/>` +
+      `<rect x="${px}" y="${py + 5}" width="16" height="2" fill="#ffd84c"/>` +
+      `<rect x="${px + 6}" y="${py + 4}" width="4" height="5" fill="#ffd84c"/>` +
+      `<rect x="${px + 7}" y="${py + 6}" width="2" height="2" fill="${NERO}"/>` +
+      `<path fill="#fff6c8" d="M${px + 15} ${py - 7}h5v1h-5zM${px + 17} ${py - 9}h1v5h-1z"/>`
+  })
   corpo += `<ellipse cx="${s.x * T + 16}" cy="${s.y * T + 29}" rx="8" ry="2.5" fill="${NERO}" opacity="0.3"/>`
   corpo += svgTela(giocatore(), s.x * T + 7, s.y * T + 9, 1)
   // la canna da pesca e il galleggiante bianco e rosso, con i cerchi nell'acqua
@@ -1279,8 +1294,53 @@ type Colpo = NonNullable<Stato['colpi']>[number]
 const POSTI = { nemico: { cx: 470, cy: 140, k: 1 }, io: { cx: 170, cy: 290, k: 1.3 } }
 const DURATA_COLPO = 1.3
 const impatto = (c: Colpo) => (c.mossa === 'botta' ? 0.25 : 0.45)
+// Il lancio della sfera dura di più: il volo, le scosse e l'apertura.
+const durata = (c: Colpo) => (c.mossa === 'sfera' ? 1.3 + (c.scosse ?? 0) * 0.6 : DURATA_COLPO)
 
 const fra = (t: number) => t.toFixed(2)
+
+// La scritta che sale sopra il bersaglio: CRITICO! in giallo, Mancato! in bianco.
+function etichetta(testo: string, colore: string, p: { cx: number; cy: number; k: number }, t: number): string {
+  return (
+    `<g opacity="0">${scritta(p.cx, p.cy - Math.round(80 * p.k), testo, Math.round(24 * p.k), colore, 'middle', NERO)}` +
+    `<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.1;0.8;1" begin="${fra(t)}s" dur="0.9s" fill="freeze"/>` +
+    `<animateTransform attributeName="transform" type="translate" values="0 8;0 -12" begin="${fra(t)}s" dur="0.9s" fill="freeze"/></g>`
+  )
+}
+
+// La sfera lanciata: vola dal tuo lato fino al nemico, che sparisce dentro con un lampo; poi cade sulla
+// pedana e trema. Se non lo prende si apre con un altro lampo e il nemico torna fuori; se lo prende
+// resta chiusa. Il disegno della sfera parte da (X0, Y0) e arriva sulla pedana del nemico.
+const SFERA_X0 = 200
+const SFERA_Y0 = 250
+const SFERA_ARRIVO = { x: 454, y: 160 }
+
+function lancioSfera(c: Colpo, t: number, apre = true): { sfera: string; nemico: string; chiusa: number } {
+  const scosse = c.scosse ?? 0
+  const dx = SFERA_ARRIVO.x - SFERA_X0
+  const dy = SFERA_ARRIVO.y - SFERA_Y0
+  // quando la sfera ha finito di tremare: si apre, o fa click
+  const fine = t + 0.9 + scosse * 0.6
+  const perno = `${SFERA_X0 + 16} ${SFERA_Y0 + 32}`
+  const trema = Array.from(
+    { length: scosse },
+    (_, k) =>
+      `<animateTransform attributeName="transform" type="rotate" values="0 ${perno};-22 ${perno};22 ${perno};0 ${perno}" begin="${fra(t + 0.9 + k * 0.6)}s" dur="0.4s"/>`,
+  ).join('')
+  const lampo = (q: number) => `<ellipse cx="470" cy="140" rx="0" ry="0" fill="#ffffff">${gonfia(70, q, 0.35, 60, 0.9)}</ellipse>`
+  const sfera =
+    `<g opacity="0"><g>${sfera8(SFERA_X0, SFERA_Y0, 4, false, COLORE_SFERA[c.sfera ?? 0])}${trema}</g>` +
+    `<animateTransform attributeName="transform" type="translate" values="0 0;${dx / 2} ${dy - 90};${dx} ${dy - 40};${dx} ${dy}" keyTimes="0;0.45;0.7;1" begin="${fra(t)}s" dur="0.7s" fill="freeze"/>` +
+    (apre ? `<set attributeName="opacity" to="1" begin="${fra(t)}s" dur="${fra(fine - t)}s"/>` : `<set attributeName="opacity" to="1" begin="${fra(t)}s" fill="freeze"/>`) +
+    `</g>` +
+    lampo(t + 0.45) +
+    (apre ? lampo(fine) : '')
+  const nemico = apre
+    ? `<set attributeName="opacity" to="0" begin="${fra(t + 0.45)}s" dur="${fra(fine - t - 0.45)}s"/>`
+    : `<set attributeName="opacity" to="0" begin="${fra(t + 0.45)}s" fill="freeze"/>`
+
+  return { sfera, nemico, chiusa: fine }
+}
 
 function slancio(c: Colpo, t: number): string {
   const v = c.chi === 'io' ? 1 : -1
@@ -1315,7 +1375,7 @@ const gonfia = (r: number, t: number, d: number, ry = r, picco = 0.75) =>
 
 const angoli = (n: number, da = 0) => Array.from({ length: n }, (_, i) => da + (i * Math.PI * 2) / n)
 
-function effetto(mossa: Colpo['mossa'], p: { cx: number; cy: number; k: number }, t: number): string {
+function effetto(mossa: Exclude<Colpo['mossa'], 'sfera'>, p: { cx: number; cy: number; k: number }, t: number): string {
   const { cx, cy, k } = p
   const X = (d: number) => Math.round(cx + d * k)
   const Y = (d: number) => Math.round(cy + d * k)
@@ -1452,28 +1512,38 @@ export function svgLotta(s: Stato): string {
   const io = s.squadra[0]!
   const sc = SCENE[s.mondo] ?? SCENE[0]!
   // i colpi del turno: chi attacca scatta, chi è colpito trema, e sopra l'effetto della mossa
+  // (un colpo mancato non fa tremare nessuno; un critico ha la sua scritta), e la sfera lanciata
   let animaNem = ''
   let animaIo = ''
+  let t = 0.15
   const effetti = (s.colpi ?? [])
-    .map((c, i) => {
-      const t = 0.15 + i * DURATA_COLPO
-      const quando = t + impatto(c)
-      if (c.chi === 'io') {
-        animaIo += slancio(c, t)
-        animaNem += scossa(quando)
-      } else {
-        animaNem += slancio(c, t)
-        animaIo += scossa(quando)
-      }
+    .map(c => {
+      const inizio = t
+      t += durata(c)
+      if (c.mossa === 'sfera') {
+        const l = lancioSfera(c, inizio)
+        animaNem += l.nemico
 
-      return effetto(c.mossa, POSTI[c.chi === 'io' ? 'nemico' : 'io'], quando)
+        return l.sfera
+      }
+      const quando = inizio + impatto(c)
+      const bersaglio = POSTI[c.chi === 'io' ? 'nemico' : 'io']
+      if (c.chi === 'io') animaIo += slancio(c, inizio)
+      else animaNem += slancio(c, inizio)
+      if (c.mancato) return etichetta('Mancato!', '#ffffff', bersaglio, quando)
+      if (c.chi === 'io') animaNem += scossa(quando)
+      else animaIo += scossa(quando)
+
+      return effetto(c.mossa, bersaglio, quando) + (c.critico ? etichetta('CRITICO!', '#ffd84c', bersaglio, quando + 0.1) : '')
     })
     .join('')
+  // la sfera a terra dopo una cattura fallita, tranne mentre l'animazione la mostra volare e aprirsi
+  const aTerra = s.lancio && !s.colpi?.some(c => c.mossa === 'sfera')
   const corpo =
     svgTela(sfondo(s.mondo), 0, 0, 2) +
     `<g>${stadio(nem) === 2 ? alone(470, 120, 84, 100) : ''}${mostro(nem, 470 - (SW * 4) / 2, 190 - PIEDI * 4, 4)}${animaNem}</g>` +
     `<g>${stadio(io) === 2 ? alone(170, 282, 104, 118) : ''}${mostro(io, 170 - (SW * 5) / 2, 366 - PIEDI * 5, 5, true)}${animaIo}</g>` +
-    (s.lancio ? sfera8(548, 160, 3, false, COLORE_SFERA[s.lanciata ?? 0]) : '') +
+    (aTerra ? sfera8(548, 160, 3, false, COLORE_SFERA[s.lanciata ?? 0]) : '') +
     riquadro(nem, 20, 24, 300, false, s.catalogo.includes(formaDi(nem))) +
     riquadro(io, 324, 262, 300, true) +
     // Contro un allenatore: una sfera per ogni Mostrino che gli resta, e il suo nome.
@@ -1484,6 +1554,39 @@ export function svgLotta(s: Stato): string {
     // Una sfera per ogni Mostrino della squadra (al massimo 3), grigia se è esausto.
     s.squadra.map((m, i) => sfera8(330 + i * 28, 370, 3, m.hp === 0)).join('') +
     effetti
+
+  return svg(640, 400, corpo)
+}
+
+// ---------- Cattura ----------
+
+// La cattura riuscita: la sfera vola sul Mostrino, che sparisce dentro con un lampo; cade sulla pedana,
+// trema tre volte e si chiude con un click di stelline, e arriva la scritta PRESO!.
+export function svgCattura(s: Stato): string {
+  const c = s.cattura!
+  const preso = nomeForma(c.sp, c.evo)
+  const sfera = { chi: 'io' as const, mossa: 'sfera' as const, sfera: c.sfera, scosse: 3 }
+  const l = lancioSfera(sfera, 0.4, false)
+  const click = l.chiusa
+  const cx = SFERA_ARRIVO.x + 16
+  const cy = SFERA_ARRIVO.y + 16
+  const stelline = angoli(8, 0.2)
+    .map(a => `<g opacity="0"><path fill="#ffd84c" d="M${cx - 6} ${cy - 1}h13v3h-13zM${cx - 1} ${cy - 6}h3v13h-3z"/>${vola(Math.cos(a) * 70, Math.sin(a) * 50, click, 0.8)}</g>`)
+    .join('')
+  // compare a un dato momento e resta
+  const da = (q: number) => `<set attributeName="opacity" to="1" begin="${fra(q)}s" fill="freeze"/>`
+  const corpo =
+    svgTela(sfondo(s.mondo), 0, 0, 2) +
+    `<g>${c.evo === 2 ? alone(470, 120, 84, 100) : ''}${mostro({ sp: c.sp, evo: c.evo }, 470 - (SW * 4) / 2, 190 - PIEDI * 4, 4)}${l.nemico}</g>` +
+    l.sfera +
+    stelline +
+    `<g opacity="0"><g transform="translate(320 120)"><g>${scritta(0, 0, 'PRESO!', 64, '#ffd84c', 'middle', NERO)}` +
+    `<animateTransform attributeName="transform" type="scale" values="0.3;1.2;1" keyTimes="0;0.5;1" begin="${fra(click)}s" dur="0.35s" fill="freeze"/></g></g>${da(click)}</g>` +
+    pannello(20, 296, 600, 92) +
+    `<g>${scritta(44, 340, `Vai, ${SFERE[c.sfera]?.nome ?? 'Sfera'}!`, 24)}<set attributeName="opacity" to="0" begin="${fra(click)}s" fill="freeze"/></g>` +
+    `<g opacity="0">${scritta(44, 334, `Hai catturato ${preso}!`, 24)}` +
+    scritta(44, 366, c.dove === 'box' ? 'Squadra piena: va nel box.' : 'Entra nella tua squadra.', 18, '#5a5260') +
+    `${sfera8(560, 322, 4, false, COLORE_SFERA[c.sfera])}${da(click)}</g>`
 
   return svg(640, 400, corpo)
 }
@@ -1874,6 +1977,7 @@ export function svgPer(s0: Stato): { source: string; alt: string; animato?: bool
   if (evo) {
     return { source: svgEvoluzione(evo), alt: `${nomeForma(evo.sp, evo.da)} si evolve in ${nomeForma(evo.sp, evo.a)}`, animato: true }
   }
+  if (s.cattura) return { source: svgCattura(s), alt: `Preso! ${nomeForma(s.cattura.sp, s.cattura.evo)} è tuo`, animato: true }
   const festa = s.feste?.[0]
   if (festa === 'medaglie') return { source: svgFestaMedaglie(s), alt: 'Campione di Mostrini: tutte le medaglie', animato: true }
   if (festa === 'catalogo') return { source: svgFestaCatalogo(s), alt: 'Catalogo completo', animato: true }

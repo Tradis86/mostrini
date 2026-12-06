@@ -61,8 +61,20 @@ export type Stato = {
   // il galleggiante in acqua dopo una pescata andata a vuoto: resta lì finché non ti muovi
   pesca?: { x: number; y: number } | null
   // in lotta, i colpi dell'ultimo turno da animare, in ordine: chi attacca e con che mossa
-  // ('botta' è la Botta, uguale per tutti; altrimenti il tipo della mossa)
-  colpi?: { chi: 'io' | 'nemico'; mossa: Tipo | 'botta' }[]
+  // ('botta' è la Botta, uguale per tutti; 'sfera' una sfera lanciata che si apre dopo tante scosse;
+  // altrimenti il tipo della mossa), e se è stato un colpo critico o è andato a vuoto
+  colpi?: {
+    chi: 'io' | 'nemico'
+    mossa: Tipo | 'botta' | 'sfera'
+    critico?: boolean
+    mancato?: boolean
+    sfera?: number
+    scosse?: number
+  }[]
+  // la cattura appena riuscita, da mostrare con l'animazione: la forma presa, la sfera usata e dove va
+  cattura?: { sp: string; evo: number; sfera: number; dove: 'squadra' | 'box' } | null
+  // gli scrigni già aperti, come "mondo:numero"
+  tesori?: string[]
 }
 
 // Le partite salvate, una per casella, e l'ultima giocata.

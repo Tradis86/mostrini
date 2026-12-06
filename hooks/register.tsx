@@ -15,6 +15,15 @@ const AUTO_KEY = 'apertura-automatica'
 
 // L'ultimo stato del gioco, per disegnarlo in pixel art nell'app desktop.
 const vista = atom({ plugin: 'mostrini', key: 'vista' } as const, null)
+// Se Claude sta lavorando o ha finito: il pannello lo dice in cima, così sai quando tornare alla conversazione.
+const lavoro = atom({ plugin: 'mostrini', key: 'lavoro' } as const, null)
+
+// La riga in cima al pannello mentre Claude lavora e quando ha finito.
+export const AVVISI = {
+  'in corso': 'Claude sta lavorando… intanto gioca!',
+  finito: '✔ Claude ha finito: torna alla conversazione',
+  fermo: 'Claude si è fermato: dai un\'occhiata alla conversazione',
+} as const
 
 // Legge le partite salvate; la prima volta porta la vecchia partita unica nella casella 1.
 async function leggiSalvataggi($: any): Promise<Salvataggi> {
@@ -88,6 +97,21 @@ export const register: Register = on => {
     return risposta
   })
 
+  // Solo i turni della conversazione principale, non quelli dei subagenti.
+  on('turn.start', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId === undefined) await update($, lavoro, () => 'in corso' as const)
+
+    return r
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId === undefined) await update($, lavoro, () => (e.reason === 'answer' ? ('finito' as const) : ('fermo' as const)))
+
+    return r
+  })
+
   // Il gioco salva da solo nella casella della partita: le partite restano anche tra una sessione e l'altra.
   on('ui.message', { requestId: PANE }, async ($, e, next) => {
     const data = e.data as { type?: string; stato?: Stato; salva?: boolean; partita?: Stato; slot?: number } | null
@@ -128,9 +152,15 @@ export const register: Register = on => {
     const stato = grafica ? await read($, vista) : null
     const disegno = stato ? svgPer(stato) : null
     const misure = disegno ? grandezza(misureDi(disegno.source), e.props.bodyColumns, e.viewport?.rows) : null
+    const claude = await read($, lavoro)
 
     return (
       <Box flexDirection="column" flexGrow={1}>
+        {claude && (
+          <Text bold={claude !== 'in corso'} dimColor={claude === 'in corso'} color={claude === 'finito' ? '#6fd36f' : claude === 'fermo' ? '#ffb03c' : undefined}>
+            {AVVISI[claude]}
+          </Text>
+        )}
         {/* Le animazioni (evoluzione, feste, colpi in lotta) partono solo nel riquadro interattivo.
             Disegni fermi e animati ricevono le stesse misure esplicite, così lo schermo resta grande
             uguale; nel riquadro animato il disegno riempie il riquadro invece di avere misure sue. */}

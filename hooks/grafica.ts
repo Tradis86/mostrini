@@ -2,7 +2,7 @@ import type { Mostrino, Stato } from '../types'
 import type { Rarita } from './gioco.tsx'
 import {
   SPECIE, MONDI, INIZIALI, maxHp, casellaDi, nome, stadio, vociCatalogo, VERSIONE, COLORE_SFERA, SCONOSCIUTO,
-  COLORE_RARITA, rarita, raroDel, formaDi, SFERE, scrignoIn,
+  COLORE_RARITA, rarita, raroDel, formaDi, SFERE, scrignoIn, forma,
   FORME, PER_PAGINA_CATALOGO, paginaCatalogo, nomeForma, numeroVoce, BIO, fortiContro, deboliContro, LIVELLI_EVO, saloneLargo, SALONE_ALTO, TAPPETO, casellaSalone,
 } from './gioco.tsx'
 
@@ -342,6 +342,26 @@ function mescola(a: string, b: string, t: number): string {
 }
 
 const chiaro = (c: string, t = 0.3) => mescola(c, '#ffffff', t)
+
+// Gira la tinta di un colore sulla ruota dei colori, tenendo la luce; vivace alza anche la saturazione,
+// così pure i colori tenui cambiano in modo che si veda.
+function ruota(hex: string, gradi: number, vivace = 0): string {
+  const [r, g, b] = rgb(hex).map(v => v / 255) as [number, number, number]
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  const d = max - min
+  if (d === 0) return hex
+  const s = Math.min(1, (d / (1 - Math.abs(2 * l - 1))) * (1 + vivace) + vivace / 5)
+  const h0 = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  const h = (((h0 * 60 + gradi) % 360) + 360) % 360
+  const c = (1 - Math.abs(2 * l - 1)) * s
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+  const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]
+  const m = l - c / 2
+
+  return '#' + [r1, g1, b1].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('')
+}
 const scuro = (c: string, t = 0.3) => mescola(c, NERO, t)
 
 // Un generatore pseudo-casuale con seme: la stessa casella si disegna sempre uguale.
@@ -516,18 +536,20 @@ const ALA = [
 
 const cacheMostri = new Map<string, Tela>()
 
-function mostrino(m: { sp: string; evo?: number | boolean }): Tela {
+function mostrino(m: { sp: string; evo?: number | boolean; luccicante?: boolean }): Tela {
   const st = Math.min(2, Number(m.evo ?? 0))
-  const chiave = `${m.sp}:${st}`
+  const chiave = `${m.sp}:${st}${m.luccicante ? ':luce' : ''}`
   const pronto = cacheMostri.get(chiave)
   if (pronto) return pronto
   const d = DISEGNI[m.sp] ?? DISEGNI.zampetto!
+  // il luccicante ha i colori girati sulla ruota dei colori; il bianco e il nero restano
+  const col = m.luccicante ? Object.fromEntries(Object.entries(d.colori).map(([k, c]) => [k, k === 'w' || k === 'k' ? c : ruota(c, 150, 0.6)])) : d.colori
   const t = tela(SW, SH)
-  const base0 = d.colori.b ?? '#d6c7b0'
+  const base0 = col.b ?? '#d6c7b0'
   // a ogni stadio i colori si fanno più intensi
   const base = st === 0 ? base0 : scuro(base0, st === 1 ? 0.1 : 0.18)
-  const pancia = d.colori.l ?? chiaro(base, 0.5)
-  const accento = d.colori.r ?? chiaro(base, 0.35)
+  const pancia = col.l ?? chiaro(base, 0.5)
+  const accento = col.r ?? chiaro(base, 0.35)
   const { rx, ry } = CORPI[st]!
   const cx = SW / 2
   const cy = PIEDI - 1.5 - ry
@@ -560,7 +582,7 @@ function mostrino(m: { sp: string; evo?: number | boolean }): Tela {
   const ow = occhio[0]!.length
   const scarto = st === 2 ? 3 : 2
   const ey = Math.round(cy - ry * 0.25) - 2
-  const viso = { k: NERO, w: '#ffffff', y: d.colori.y ?? '#ffd84c', r: '#e8485c' }
+  const viso = { k: NERO, w: '#ffffff', y: col.y ?? '#ffd84c', r: '#e8485c' }
   lettere(t, occhio, viso, cx - scarto - ow, ey)
   lettere(t, occhio, viso, cx + scarto, ey, true)
   const guancia = mescola(base, '#ff6f91', 0.45)
@@ -573,7 +595,7 @@ function mostrino(m: { sp: string; evo?: number | boolean }): Tela {
   let cima = 0
   while (cima < SH && !leggi(t, cx, cima)) cima++
   const cappello = scale2x(d.cappello)
-  lettere(t, cappello, { k: NERO, w: '#ffffff', y: '#ffd84c', ...d.colori, b: base }, cx - 12, cima - cappello.length + 1)
+  lettere(t, cappello, { k: NERO, w: '#ffffff', y: '#ffd84c', ...col, b: base }, cx - 12, cima - cappello.length + 1)
   if (st === 2) {
     const sopra = ingombro(t).y
     lettere(t, CORONA, { z: '#ffd84c', Z: '#e8a81c', g: '#ff4c6c' }, cx - 7, sopra - CORONA.length + 1)
@@ -585,11 +607,11 @@ function mostrino(m: { sp: string; evo?: number | boolean }): Tela {
 }
 
 // Un Mostrino in un punto del disegno: (x, y) è l'angolo in alto a sinistra della sua tela.
-const mostro = (m: { sp: string; evo?: number | boolean }, x: number, y: number, p: number, specchio = false) =>
+const mostro = (m: { sp: string; evo?: number | boolean; luccicante?: boolean }, x: number, y: number, p: number, specchio = false) =>
   svgTela(mostrino(m), x, y, p, specchio)
 
 // Il Mostrino ritagliato e centrato in un riquadro (catalogo, scelta iniziale).
-function mostroIn(m: { sp: string; evo?: number | boolean }, cx: number, piedi: number, p: number) {
+function mostroIn(m: { sp: string; evo?: number | boolean; luccicante?: boolean }, cx: number, piedi: number, p: number) {
   const t = mostrino(m)
   const b = ingombro(t)
 
@@ -1255,8 +1277,10 @@ function riquadro(m: Mostrino, x: number, y: number, w: number, mio: boolean, pr
     pannello(x, y, w, h) +
     (preso ? sfera8(x + 14, y + 14, 2) : '') +
     scritta(x + (preso ? 36 : 16), y + 30, nome(m), dim) +
-    // la rarità dopo il nome: una gemma azzurra il raro, due viola l'epico, tre d'oro il leggendario
-    gemme(x + (preso ? 36 : 16) + Math.ceil(nome(m).length * dim * 0.6) + 8, y + 14, rarita(m.sp)) +
+    // dopo il nome la stellina del luccicante, poi la rarità: una gemma azzurra il raro, due viola
+    // l'epico, tre d'oro il leggendario
+    (m.luccicante ? stellina(x + (preso ? 36 : 16) + Math.ceil(nome(m).length * dim * 0.6) + 14, y + 21, 6) : '') +
+    gemme(x + (preso ? 36 : 16) + Math.ceil(nome(m).length * dim * 0.6) + (m.luccicante ? 26 : 8), y + 14, rarita(m.sp)) +
     scritta(x + w - 16, y + 30, `Lv${m.lvl}`, 18, NERO, 'end') +
     `<rect x="${x + 16}" y="${y + 40}" width="44" height="20" rx="4" fill="#c06a1a" shape-rendering="auto"/>` +
     scritta(x + 38, y + 55, 'PS', 15, '#fff6e0', 'middle') +
@@ -1270,6 +1294,26 @@ function riquadro(m: Mostrino, x: number, y: number, w: number, mio: boolean, pr
 }
 
 const GEMME: Record<Rarita, number> = { comune: 0, raro: 1, epico: 2, leggendario: 3 }
+
+// La stellina d'oro a quattro punte dei luccicanti, centrata in (x, y), larga 2r.
+function stellina(x: number, y: number, r: number, colore = '#ffd84c'): string {
+  const p = Math.max(1, Math.round(r / 3))
+
+  return `<path fill="${colore}" stroke="${NERO}" stroke-width="1.5" stroke-linejoin="round" d="M${x} ${y - r}L${x + p} ${y - p}L${x + r} ${y}L${x + p} ${y + p}L${x} ${y + r}L${x - p} ${y + p}L${x - r} ${y}L${x - p} ${y - p}Z"/>`
+}
+
+// Le scintille attorno a un Mostrino luccicante: stelline che si accendono e si spengono a turno
+// (nei disegni fermi restano accese).
+function scintille(cx: number, cy: number, rx: number, ry: number): string {
+  return angoli(5, 0.6)
+    .map((a, i) => {
+      const x = Math.round(cx + Math.cos(a) * rx)
+      const y = Math.round(cy + Math.sin(a) * ry)
+
+      return `<g>${stellina(x, y, 7 + (i % 2) * 3, '#fff3b0')}<animate attributeName="opacity" values="1;0.2;1" begin="${(i * 0.3).toFixed(1)}s" dur="1.5s" repeatCount="indefinite"/></g>`
+    })
+    .join('')
+}
 
 function gemme(x: number, y: number, r: Rarita): string {
   return Array.from({ length: GEMME[r] }, (_, i) => {
@@ -1541,8 +1585,8 @@ export function svgLotta(s: Stato): string {
   const aTerra = s.lancio && !s.colpi?.some(c => c.mossa === 'sfera')
   const corpo =
     svgTela(sfondo(s.mondo), 0, 0, 2) +
-    `<g>${stadio(nem) === 2 ? alone(470, 120, 84, 100) : ''}${mostro(nem, 470 - (SW * 4) / 2, 190 - PIEDI * 4, 4)}${animaNem}</g>` +
-    `<g>${stadio(io) === 2 ? alone(170, 282, 104, 118) : ''}${mostro(io, 170 - (SW * 5) / 2, 366 - PIEDI * 5, 5, true)}${animaIo}</g>` +
+    `<g>${stadio(nem) === 2 ? alone(470, 120, 84, 100) : ''}${mostro(nem, 470 - (SW * 4) / 2, 190 - PIEDI * 4, 4)}${nem.luccicante ? scintille(470, 130, 70, 56) : ''}${animaNem}</g>` +
+    `<g>${stadio(io) === 2 ? alone(170, 282, 104, 118) : ''}${mostro(io, 170 - (SW * 5) / 2, 366 - PIEDI * 5, 5, true)}${io.luccicante ? scintille(170, 280, 90, 72) : ''}${animaIo}</g>` +
     (aTerra ? sfera8(548, 160, 3, false, COLORE_SFERA[s.lanciata ?? 0]) : '') +
     riquadro(nem, 20, 24, 300, false, s.catalogo.includes(formaDi(nem))) +
     riquadro(io, 324, 262, 300, true) +
@@ -1577,7 +1621,7 @@ export function svgCattura(s: Stato): string {
   const da = (q: number) => `<set attributeName="opacity" to="1" begin="${fra(q)}s" fill="freeze"/>`
   const corpo =
     svgTela(sfondo(s.mondo), 0, 0, 2) +
-    `<g>${c.evo === 2 ? alone(470, 120, 84, 100) : ''}${mostro({ sp: c.sp, evo: c.evo }, 470 - (SW * 4) / 2, 190 - PIEDI * 4, 4)}${l.nemico}</g>` +
+    `<g>${c.evo === 2 ? alone(470, 120, 84, 100) : ''}${mostro({ sp: c.sp, evo: c.evo, luccicante: c.luccicante }, 470 - (SW * 4) / 2, 190 - PIEDI * 4, 4)}${c.luccicante ? scintille(470, 130, 70, 56) : ''}${l.nemico}</g>` +
     l.sfera +
     stelline +
     `<g opacity="0"><g transform="translate(320 120)"><g>${scritta(0, 0, 'PRESO!', 64, '#ffd84c', 'middle', NERO)}` +
@@ -1596,7 +1640,7 @@ export function svgCattura(s: Stato): string {
 // L'animazione dell'evoluzione (SVG animato, circa 3 secondi, una volta sola):
 // il vecchio Mostrino lampeggia, una nuvola di sbuffi lo copre con un grande POUF!,
 // e quando la nuvola svanisce c'è il nuovo Mostrino.
-export function svgEvoluzione(e: { sp: string; da: number; a: number }): string {
+export function svgEvoluzione(e: { sp: string; da: number; a: number; luccicante?: boolean }): string {
   const cx = 320
   const piedi = 340
   // compare e scompare a un dato momento (in secondi)
@@ -1623,11 +1667,11 @@ export function svgEvoluzione(e: { sp: string; da: number; a: number }): string 
     `<ellipse cx="${cx}" cy="${piedi + 6}" rx="130" ry="24" fill="#6c6898"/>` +
     `<ellipse cx="${cx}" cy="${piedi + 2}" rx="118" ry="18" fill="#8c88b8"/>` +
     // il vecchio Mostrino lampeggia e poi sparisce dentro la nuvola
-    `<g>${mostroIn({ sp: e.sp, evo: e.da }, cx, piedi, 5)}` +
+    `<g>${mostroIn({ sp: e.sp, evo: e.da, luccicante: e.luccicante }, cx, piedi, 5)}` +
     `<animate attributeName="opacity" values="1;0.15;1;0.15;1;0.15;1" begin="0.3s" dur="1.2s"/>` +
     `<set attributeName="opacity" to="0" begin="1.8s" fill="freeze"/></g>` +
     // il nuovo compare quando la nuvola copre tutto (con l'alone se è la forma finale)
-    `<g opacity="0">${e.a === 2 ? alone(cx, 236, 120, 110) : ''}${mostroIn({ sp: e.sp, evo: e.a }, cx, piedi, 5)}${quando(1.8)}</g>` +
+    `<g opacity="0">${e.a === 2 ? alone(cx, 236, 120, 110) : ''}${mostroIn({ sp: e.sp, evo: e.a, luccicante: e.luccicante }, cx, piedi, 5)}${quando(1.8)}</g>` +
     nuvola +
     `<g opacity="0">${scritta(cx, 110, 'POUF!', 64, '#ffd84c', 'middle', NERO)}${quando(1.6, 2.8)}</g>` +
     `<g>${scritta(cx, 52, `Cosa succede? ${nomeForma(e.sp, e.da)} si evolve...`, 22, '#ffffff', 'middle', NERO)}${`<set attributeName="opacity" to="0" begin="2.8s" fill="freeze"/>`}</g>` +
@@ -1913,6 +1957,8 @@ export function svgCatalogo(s: Stato): string {
         scritta(x + 134, y + 78, d.tipo, 14, '#ffffff', 'middle')
     }
     if (v.preso) corpo += sfera8(x + 166, y + 14, 2)
+    // la stellina d'oro: questa forma l'hai anche luccicante
+    if (s.luccicanti?.includes(forma(v.sp, v.st))) corpo += stellina(x + 152, y + 22, 7)
     if (v.rarita !== 'comune' && v.visto) corpo += gemme(x + 92, y + 88, v.rarita)
   })
   // In fondo la linea evolutiva del Mostrino scelto (base, evoluta, finale) con la forma scelta
@@ -1929,6 +1975,7 @@ export function svgCatalogo(s: Stato): string {
       `<ellipse cx="${cx}" cy="522" rx="32" ry="6" fill="${scuro(fondo, 0.15)}"/>` +
       (v.visto ? mostroIn({ sp: v.sp, evo: v.st }, cx, 524, 2) : svgTela(domanda, cx - 15, 474, 5)) +
       (v.preso ? sfera8(cx + 28, 442, 2) : '') +
+      (s.luccicanti?.includes(forma(v.sp, v.st)) ? stellina(cx + 16, 450, 7) : '') +
       scritta(cx, 560, v.visto ? nomeForma(v.sp, v.st) : SCONOSCIUTO, 15, scelto ? '#ffd84c' : '#ffffff', 'middle') +
       scritta(cx, 577, v.st === 0 ? 'base' : `Lv ${LIVELLI_EVO[v.st - 1]}`, 12, '#c8c4e0', 'middle')
     if (v.st < FORME - 1) corpo += `<path fill="#c8c4e0" d="M${cx + 56} 478L${cx + 64} 486L${cx + 56} 494Z"/>`

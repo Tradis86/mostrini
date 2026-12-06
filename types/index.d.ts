@@ -1,7 +1,8 @@
 export type Tipo = 'fuoco' | 'acqua' | 'erba' | 'elettro' | 'normale' | 'ghiaccio' | 'roccia' | 'terra' | 'veleno' | 'spettro'
 // evo: 1 la prima evoluzione (dal livello 15), 2 la forma finale (dal livello 35).
 // Le partite salvate prima della forma finale hanno true al posto di 1.
-export type Mostrino = { sp: string; lvl: number; xp: number; hp: number; evo?: number | boolean }
+// luccicante: uno su cento selvatici ha colori diversi e brilla; resta tale anche evolvendosi.
+export type Mostrino = { sp: string; lvl: number; xp: number; hp: number; evo?: number | boolean; luccicante?: boolean }
 export type Modo = 'menu' | 'inizio' | 'mappa' | 'lotta'
 export type Stato = {
   modo: Modo
@@ -43,7 +44,7 @@ export type Stato = {
   // le lotte vinte nella palestra di ogni mondo: battuti tutti gli allievi e il capopalestra, arriva la medaglia
   palestre?: number[]
   // le evoluzioni appena avvenute, da mostrare una alla volta con l'animazione (da e a sono gli stadi)
-  evoluzioni?: { sp: string; da: number; a: number }[]
+  evoluzioni?: { sp: string; da: number; a: number; luccicante?: boolean }[]
   // le schermate di festa da mostrare: tutte le medaglie vinte, il catalogo completo
   feste?: ('medaglie' | 'catalogo')[]
   // dentro la palestra (entrando dalla G): la posizione nel salone; fuori x e y restano davanti alla G
@@ -72,9 +73,13 @@ export type Stato = {
     scosse?: number
   }[]
   // la cattura appena riuscita, da mostrare con l'animazione: la forma presa, la sfera usata e dove va
-  cattura?: { sp: string; evo: number; sfera: number; dove: 'squadra' | 'box' } | null
+  cattura?: { sp: string; evo: number; sfera: number; dove: 'squadra' | 'box'; luccicante?: boolean } | null
   // gli scrigni già aperti, come "mondo:numero"
   tesori?: string[]
+  // le forme possedute luccicanti: nel catalogo hanno una stellina
+  luccicanti?: string[]
+  // la missione del giorno: il giorno (AAAA-MM-GG), quante volte l'hai già fatta e se il premio è arrivato
+  missione?: { giorno: string; fatti: number; premiata: boolean }
 }
 
 // Le partite salvate, una per casella, e l'ultima giocata.
@@ -83,6 +88,7 @@ export type Salvataggi = { partite: (Stato | null)[]; attiva: number }
 declare module 'claude-code' {
   interface PluginState {
     // Lo stato che il gioco manda al pannello, per disegnarlo in pixel art nell'app desktop.
-    mostrini: { vista: Stato | null }
+    // lavoro: se Claude sta lavorando o ha appena finito (fermo: interrotto o finito con un errore)
+    mostrini: { vista: Stato | null; lavoro: 'in corso' | 'finito' | 'fermo' | null }
   }
 }

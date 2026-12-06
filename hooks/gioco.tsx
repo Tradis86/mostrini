@@ -529,8 +529,16 @@ function vedi(s: Stato, chiave: string): Stato {
   return s.visti?.includes(chiave) ? s : { ...s, visti: [...(s.visti ?? []), chiave] }
 }
 
+// Le forme possedute luccicanti: nel catalogo hanno la stellina.
+function brillano(s: Stato, mostrini: Mostrino[]): Stato {
+  const nuove = mostrini.filter(m => m.luccicante).map(formaDi).filter(k => !s.luccicanti?.includes(k))
+
+  return nuove.length === 0 ? s : { ...s, luccicanti: [...(s.luccicanti ?? []), ...nuove] }
+}
+
 // I Mostrini che possiedi, anche appena evoluti: le loro forme sono catturate.
-function possiedi(s: Stato, mostrini: Mostrino[]): Stato {
+function possiedi(s0: Stato, mostrini: Mostrino[]): Stato {
+  const s = brillano(s0, mostrini)
   const nuove = mostrini.map(formaDi).filter(k => !s.catalogo.includes(k))
   if (nuove.length === 0) return s
   const catalogo = [...new Set([...s.catalogo, ...nuove])]
@@ -539,7 +547,8 @@ function possiedi(s: Stato, mostrini: Mostrino[]): Stato {
 }
 
 // Solo catturare mette una forma nel catalogo, con la sfera accanto al nome.
-function registra(s: Stato, m: Mostrino): { s: Stato; righe: string[] } {
+function registra(s0: Stato, m: Mostrino): { s: Stato; righe: string[] } {
+  const s = brillano(s0, [m])
   const chiave = formaDi(m)
   const visto = vedi(s, chiave)
   if (s.catalogo.includes(chiave)) return { s: visto, righe: [] }
@@ -593,16 +602,73 @@ function incontro(s: Stato, rnd: () => number, pescato = false): Stato {
   // e uno su quattro nella prima evoluzione.
   const max = stadioPer(lvl)
   const r = max > 0 ? rnd() : 1
-  const nemico = nuovo(sp, lvl, r < 0.35 ? max : r < 0.6 ? max - 1 : 0)
-  const quale = comune(sp) ? '' : ` ${rarita(sp)}`
-
-  return conLog(
+  const forma = nuovo(sp, lvl, r < 0.35 ? max : r < 0.6 ? max - 1 : 0)
+  // uno su cento è luccicante: colori diversi e scintille, nessuna forza in più
+  const luccicante = rnd() < LUCCICANTE
+  const nemico = luccicante ? { ...forma, luccicante } : forma
+  const quale = `${comune(sp) ? '' : ` ${rarita(sp)}`}${luccicante ? ' luccicante ✦' : ''}`
+  const n = conLog(
     vedi({ ...s, modo: 'lotta', nemico, scelta: 0, lancio: false, zaino: null, cambio: false, allenatore: null, pesca: null }, formaDi(nemico)),
     pescato
       ? `Abbocca qualcosa! Hai pescato un ${nome(nemico)} selvatico${quale} (Lv ${lvl})!`
       : `Un ${nome(nemico)} selvatico${quale} (Lv ${lvl}) ti sbarra la strada!`,
   )
+
+  return pescato ? avanzaMissione(n, 'pesca') : n
 }
+
+// ---------- Missione del giorno ----------
+
+// Ogni giorno una missione diversa, la stessa in tutte le partite; compierla vale monete e due sfere del mondo.
+export type Impresa = 'cattura' | 'vittorie' | 'pesca' | 'critici' | 'allenatori'
+export const MISSIONI: { impresa: Impresa; quante: number; testo: string }[] = [
+  { impresa: 'cattura', quante: 3, testo: 'Cattura 3 Mostrini' },
+  { impresa: 'vittorie', quante: 6, testo: 'Sconfiggi 6 Mostrini' },
+  { impresa: 'pesca', quante: 2, testo: 'Pesca 2 Mostrini' },
+  { impresa: 'critici', quante: 3, testo: 'Metti a segno 3 colpi critici' },
+  { impresa: 'allenatori', quante: 2, testo: 'Batti 2 allenatori' },
+]
+
+// L'ora del gioco: i test la fermano su un giorno fisso.
+export const orologio = { adesso: () => new Date() }
+
+// Il giorno di oggi, AAAA-MM-GG, nell'ora locale.
+export function oggi(d = orologio.adesso()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+// La missione di un giorno: si passa alla successiva a ogni giorno che passa.
+export function missioneDel(giorno: string) {
+  const [a, m, g] = giorno.split('-').map(Number)
+
+  return MISSIONI[Math.floor(Date.UTC(a!, m! - 1, g!) / 86400000) % MISSIONI.length]!
+}
+
+// La missione di oggi nella partita: quella salvata se è di oggi, se no la nuova da zero.
+export function missioneDi(s: Stato, giorno = oggi()) {
+  const fatta = s.missione?.giorno === giorno ? s.missione : { giorno, fatti: 0, premiata: false }
+
+  return { ...missioneDel(giorno), ...fatta }
+}
+
+export const premioMissione = (mondo: number) => ({ monete: 40 * (mondo + 1), sfere: 2 })
+
+// Un passo avanti nella missione di oggi, se è la sua impresa; all'ultimo arriva il premio.
+export function avanzaMissione(s: Stato, impresa: Impresa, giorno = oggi()): Stato {
+  const m = missioneDi(s, giorno)
+  if (m.impresa !== impresa || m.premiata) return s
+  const fatti = m.fatti + 1
+  if (fatti < m.quante) return { ...s, missione: { giorno, fatti, premiata: false } }
+  const premio = premioMissione(s.mondo)
+  const sfere = s.sfere.map((q, j) => (j === s.mondo ? Math.min(SFERE_MAX, q + premio.sfere) : q))
+
+  return conLog(
+    { ...s, missione: { giorno, fatti, premiata: true }, monete: s.monete + premio.monete, sfere },
+    `Missione del giorno compiuta: ${m.testo}! Premio: ${premio.monete} monete e ${premio.sfere} ${SFERE[s.mondo]!.plurale}.`,
+  )
+}
+
+export const LUCCICANTE = 0.01
 
 // La casella d'acqua accanto a te (sopra, sotto, a destra o a sinistra), se c'è.
 export function acquaVicina(s: Stato): { x: number; y: number } | null {
@@ -935,9 +1001,16 @@ export function evolve(m: Mostrino, righe: string[]): Mostrino {
   return io
 }
 
+// Ogni Mostrino sconfitto e ogni allenatore battuto contano per la missione del giorno.
+function vittoria(s: Stato, rnd: () => number): Stato {
+  const n = avanzaMissione(vinto(s, rnd), 'vittorie')
+
+  return s.allenatore && !n.allenatore ? avanzaMissione(n, 'allenatori') : n
+}
+
 // Chi combatte prende tutta l'esperienza, il resto della squadra in forma la metà.
 // Contro un allenatore la lotta continua finché ha Mostrini, poi arriva il premio.
-function vittoria(s: Stato, rnd: () => number): Stato {
+function vinto(s: Stato, rnd: () => number): Stato {
   const nem = s.nemico!
   const xp = nem.lvl * 4
   const vinte = nem.lvl * 2
@@ -951,7 +1024,7 @@ function vittoria(s: Stato, rnd: () => number): Stato {
   // la forma sconfitta diventa vista, quelle dei tuoi Mostrini appena evoluti catturate;
   // le evoluzioni si mostrano poi una alla volta con l'animazione
   const nuoveEvo = squadra
-    .map((m, i) => ({ sp: m.sp, da: stadio(s.squadra[i]!), a: stadio(m) }))
+    .map((m, i) => ({ sp: m.sp, da: stadio(s.squadra[i]!), a: stadio(m), ...(m.luccicante ? { luccicante: true } : {}) }))
     .filter(e => e.a > e.da)
   const visto = {
     ...possiedi(vedi(s, formaDi(nem)), squadra),
@@ -1026,13 +1099,14 @@ export function lancia(s: Stato, i: number, rnd: () => number = Math.random): St
     const reg = registra({ ...n, modo: 'mappa', nemico: null }, nem)
     const fine = pieno ? { ...reg.s, box: [...reg.s.box, preso] } : { ...reg.s, squadra: [...reg.s.squadra, preso] }
     // la scena della cattura: la sfera trema tre volte e si chiude con un click
-    const cattura = { sp: nem.sp, evo: stadio(nem), sfera: i, dove: pieno ? ('box' as const) : ('squadra' as const) }
-
-    return conLog(
+    const cattura = { sp: nem.sp, evo: stadio(nem), sfera: i, dove: pieno ? ('box' as const) : ('squadra' as const), ...(nem.luccicante ? { luccicante: true } : {}) }
+    const presa = conLog(
       { ...fine, cattura },
       `Preso con la ${sf.nome}! ${nome(nem)} è tuo.${pieno ? ' Squadra piena: va nel box (B per scambiare).' : ' Entra in squadra.'}`,
       ...reg.righe,
     )
+
+    return avanzaMissione(presa, 'cattura')
   }
   // Prima di aprirsi la sfera trema: più ci sei andato vicino, più scosse (da 0 a 2).
   const scosse = r < p + (1 - p) / 3 ? 2 : r < p + (2 * (1 - p)) / 3 ? 1 : 0
@@ -1072,7 +1146,8 @@ export function azione(s0: Stato, i: number, rnd: () => number = Math.random): S
   if (i === 0 || i === 1) {
     const c = colpisci(io, nem, i === 0 ? 'botta' : SPECIE[io.sp].tipo, 'io', s.mondo, rnd)
     const hp = Math.max(0, nem.hp - c.val)
-    const n = conLog({ ...s, nemico: { ...nem, hp }, colpi: [c.colpo] }, c.testo)
+    const colpito = conLog({ ...s, nemico: { ...nem, hp }, colpi: [c.colpo] }, c.testo)
+    const n = c.colpo.critico ? avanzaMissione(colpito, 'critici') : colpito
 
     return hp === 0 ? vittoria(n, rnd) : turnoNemico(n, rnd)
   }
@@ -1536,6 +1611,8 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
         dopo.visti !== prima.visti ||
         dopo.palestre !== prima.palestre ||
         dopo.box !== prima.box ||
+        dopo.missione !== prima.missione ||
+        dopo.tesori !== prima.tesori ||
         dopo.mondo !== prima.mondo
       // P: torna al menu salvando la partita com'era, posizione sulla mappa compresa.
       if (prima.modo === 'mappa' && dopo.modo === 'menu' && prima.slot !== undefined) {
@@ -1746,7 +1823,7 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
         <Box flexDirection="row" justifyContent="space-between" marginTop={1}>
           <Box flexDirection="column">
             <Text mono>
-              {giaPreso && <Text mono color="#e8483c">◓ </Text>}<Text mono bold>{nome(nem)}</Text> Lv {nem.lvl} <Text mono color={COLORE_TIPO[dn.tipo]}>{dn.tipo}</Text>{!comune(nem.sp) && <Text mono bold color={COLORE_RARITA[rarita(nem.sp)]}> {rarita(nem.sp)}</Text>}
+              {giaPreso && <Text mono color="#e8483c">◓ </Text>}<Text mono bold>{nome(nem)}</Text>{nem.luccicante && <Text mono bold color="#ffd84c"> ✦</Text>} Lv {nem.lvl} <Text mono color={COLORE_TIPO[dn.tipo]}>{dn.tipo}</Text>{!comune(nem.sp) && <Text mono bold color={COLORE_RARITA[rarita(nem.sp)]}> {rarita(nem.sp)}</Text>}
             </Text>
             <Text mono>
               <Text mono color={bn.colore}>{bn.pieni}</Text>
@@ -1765,7 +1842,7 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
           </Box>
           <Box flexDirection="column">
             <Text mono>
-              <Text mono bold>{nome(io)}</Text> Lv {io.lvl} <Text mono color={COLORE_TIPO[di.tipo]}>{di.tipo}</Text>
+              <Text mono bold>{nome(io)}</Text>{io.luccicante && <Text mono bold color="#ffd84c"> ✦</Text>} Lv {io.lvl} <Text mono color={COLORE_TIPO[di.tipo]}>{di.tipo}</Text>
             </Text>
             <Text mono>
               <Text mono color={bi.colore}>{bi.pieni}</Text>
@@ -1832,7 +1909,7 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
               <Text mono key={'k' + r}>
                 {riga.map((v, i) => (
                   <Text mono key={'v' + i} inverse={pagina * PER_PAGINA_CATALOGO + r * FORME + i === cv.sel} dimColor={!v.preso}>
-                    {i > 0 ? ' → ' : ' '}{v.preso ? '◓' : v.visto ? '○' : '?'} {numeroVoce(v)} {v.visto ? nomeForma(v.sp, v.st) : SCONOSCIUTO}{' '}
+                    {i > 0 ? ' → ' : ' '}{v.preso ? '◓' : v.visto ? '○' : '?'} {numeroVoce(v)} {v.visto ? nomeForma(v.sp, v.st) : SCONOSCIUTO}{s.luccicanti?.includes(forma(v.sp, v.st)) ? ' ✦' : ''}{' '}
                   </Text>
                 ))}
               </Text>
@@ -1903,6 +1980,7 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
     )
   }
 
+  const missione = missioneDi(s)
   const righe = MONDI[s.mondo]!.mappa.map((riga, y) => {
     const celle = riga.split('').map((_, x) => {
       const t = casellaDi(s, x, y)
@@ -1937,7 +2015,7 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
 
           return (
             <Text mono key={'s' + i} bold={i === 0} dimColor={m.hp === 0}>
-              <Text mono color={COLORE_TIPO[d.tipo]}>{nome(m)}</Text> Lv{m.lvl} {m.hp}/{maxHp(m)}
+              <Text mono color={COLORE_TIPO[d.tipo]}>{nome(m)}</Text>{m.luccicante ? ' ✦' : ''} Lv{m.lvl} {m.hp}/{maxHp(m)}
               {'  '}
             </Text>
           )
@@ -2002,6 +2080,11 @@ const Gioco: ClientModule<any, Stato> = (props: Props, surface) => {
           Bioma {MONDI[s.mondo]!.nome}: {affinita(s.mondo)} · Lv {MONDI[s.mondo]!.lvlMin}-{MONDI[s.mondo]!.lvlMax} · Palestra (G){' '}
           {medaglia(s, s.mondo) ? `vinta: ${MONDI[s.mondo]!.palestra.medaglia}` : vinteIn(s, s.mondo) < allievi(s.mondo) ? `${vinteIn(s, s.mondo)}/${allievi(s.mondo)} allievi` : `tocca a ${MONDI[s.mondo]!.palestra.capo}`}
           {` · Scrigni ${scrigniAperti(s)}/${MONDI[s.mondo]!.tesori.length}`}
+        </Text>
+      )}
+      {!s.scambio && !s.negozio && !s.zaino && (
+        <Text mono dimColor={!missione.premiata} color={missione.premiata ? COL.io : undefined}>
+          Missione del giorno: {missione.testo} {missione.premiata ? '✔ compiuta' : `${missione.fatti}/${missione.quante} · premio ${premioMissione(s.mondo).monete} monete e ${premioMissione(s.mondo).sfere} ${SFERE[s.mondo]!.plurale}`}
         </Text>
       )}
       {!s.scambio && !s.negozio && !s.zaino && <Text mono dimColor>Frecce/WASD muovi · Q capofila · B box · L catalogo · C cure ({somma(s.cure)}) · F pesca · P menu{portaleAperto(s) ? ' · portale aperto' : ''}</Text>}

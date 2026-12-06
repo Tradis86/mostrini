@@ -5,10 +5,15 @@ import {
   articoli, probCattura, allievi, vinteIn, medaglia, squadraCapo, contiCatalogo, numeroVoce, FORME,
   muoviInPalestra, casellaSalone, postoSfidante, saloneLargo, TAPPETO, ANELLO, fortiContro, deboliContro, BIO,
   festeggia, tutteLeMedaglie, catalogoCompleto, rarita, comune, nellAcqua, nellErba, pesca, acquaVicina, CATTURA_RARITA,
-  mossaNemico, scrignoIn, MONETE_SCRIGNO,
+  mossaNemico, scrignoIn, MONETE_SCRIGNO, orologio, oggi, missioneDel, missioneDi, avanzaMissione, premioMissione, MISSIONI,
+  formaDi,
 } from '../hooks/gioco.tsx'
 import type { Stato } from '../hooks/gioco.tsx'
 import { DISEGNI, svgPer, misureDi, riempie } from '../hooks/grafica.ts'
+
+// La missione del giorno dipende dalla data: i test girano sempre in un giorno fisso, quello dei colpi critici.
+const GIORNO_TEST = ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04', '2026-01-05'].find(g => missioneDel(g).impresa === 'critici')!
+orologio.adesso = () => new Date(`${GIORNO_TEST}T12:00:00`)
 
 test('la mappa è rettangolare e ogni specie ha una mossa', () => {
   for (const m of MONDI) for (const riga of m.mappa) expect(riga.length).toBe(MAPPA[0]!.length)
@@ -639,6 +644,59 @@ test('ogni mondo nasconde tre scrigni: si aprono camminandoci sopra, una volta s
   expect(normalizza(s).tesori).toEqual(['0:0'])
 })
 
+test('uno su cento selvatici è luccicante: altri colori, scintille e la stellina nel catalogo', () => {
+  const s = { ...scegliIniziale(statoIniziale(), 0), x: 4, y: 2 }
+  // incontro, niente allenatore, comune, il primo della lista, livello a metà, e il tiro del luccicante
+  const luce = muovi(s, 1, 0, inFila(0.01, 0.5, 0.5, 0, 0.5, 0.001))
+  const normale = muovi(s, 1, 0, inFila(0.01, 0.5, 0.5, 0, 0.5, 0.5))
+  expect(luce.nemico!.luccicante).toBe(true)
+  expect(normale.nemico!.luccicante).toBeUndefined()
+  expect(luce.nemico!.sp).toBe(normale.nemico!.sp)
+  expect(luce.log.at(-1)).toContain('luccicante ✦')
+  // stessa specie, colori diversi e le scintille attorno
+  const disegno = svgPer(luce).source
+  expect(disegno).not.toBe(svgPer(normale).source)
+  expect(disegno).toContain('#fff3b0')
+  // preso: la scena lo mostra luccicante, e la forma ha la stellina nel catalogo
+  const preso = lancia(luce, 0, inFila(0))
+  expect(preso.cattura?.luccicante).toBe(true)
+  expect(preso.luccicanti).toEqual([formaDi(luce.nemico!)])
+  const stelline = (x: Stato) => svgPer({ ...x, cattura: null, catalogoVista: { mondo: 0, sel: 0 } }).source.split('stroke-width="1.5"').length - 1
+  expect(stelline(preso)).toBeGreaterThan(stelline(normale))
+  // evolvendosi resta luccicante
+  expect(evolve({ ...luce.nemico!, lvl: 15 }, []).luccicante).toBe(true)
+})
+
+test('la missione del giorno: una diversa ogni giorno, e compierla dà il premio', () => {
+  // cinque giorni di fila, cinque missioni diverse
+  const giorni = ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05']
+  expect(new Set(giorni.map(g => missioneDel(g).impresa)).size).toBe(MISSIONI.length)
+  expect(oggi(new Date(2026, 2, 7, 9))).toBe('2026-03-07')
+  const giorno = giorni.find(g => missioneDel(g).impresa === 'cattura')!
+  let s = scegliIniziale(statoIniziale(), 0)
+  expect(missioneDi(s, giorno)).toMatchObject({ impresa: 'cattura', quante: 3, fatti: 0, premiata: false })
+  // le altre imprese non contano
+  expect(avanzaMissione(s, 'vittorie', giorno)).toBe(s)
+  s = avanzaMissione(avanzaMissione(s, 'cattura', giorno), 'cattura', giorno)
+  expect(s.missione).toEqual({ giorno, fatti: 2, premiata: false })
+  const prima = s
+  s = avanzaMissione(s, 'cattura', giorno)
+  expect(s.missione).toEqual({ giorno, fatti: 3, premiata: true })
+  expect(s.monete).toBe(prima.monete + premioMissione(0).monete)
+  expect(s.sfere[0]).toBe(prima.sfere[0]! + premioMissione(0).sfere)
+  expect(s.log.at(-1)).toContain('Missione del giorno compiuta')
+  // il premio arriva una volta sola; il giorno dopo si riparte da zero con un'altra missione
+  expect(avanzaMissione(s, 'cattura', giorno)).toBe(s)
+  const dopo = giorni[giorni.indexOf(giorno) + 1] ?? '2026-03-06'
+  expect(missioneDi(s, dopo)).toMatchObject({ fatti: 0, premiata: false })
+  // in gioco: oggi la missione è dei colpi critici, e un critico la fa avanzare
+  let l = { ...scegliIniziale(statoIniziale(), 0), x: 4, y: 2 }
+  l = muovi(l, 1, 0, inFila(0.01, 0.5))
+  l = { ...l, nemico: { ...l.nemico!, hp: 999 } }
+  expect(azione(l, 1, inFila(0.5, 0.01, 0.5)).missione).toEqual({ giorno: GIORNO_TEST, fatti: 1, premiata: false })
+  expect(azione(l, 1, inFila(0.5, 0.5, 0.5)).missione).toBeUndefined()
+})
+
 test('i tipi si battono a vicenda in cerchio, tutti in equilibrio', () => {
   // acqua batte fuoco: +10% per l'acqua, -5% per il fuoco che attacca l'acqua
   expect(efficacia('acqua', 'fuoco')).toBe(1.1)
@@ -809,6 +867,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
       salvati.push((e as any).value)
       return { value: undefined }
     })
+    // sotto il mod, il motore: l'inizio e la fine di un turno
+    on('turn.start', async (_$, e) => ({ turnId: (e as any).turnId }))
+    on('turn.complete', async (_$, e) => ({ text: (e as any).answer }))
     const ui = await ($.ui as any).mount({
       plugin: 'mostrini',
       surface,
@@ -817,6 +878,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
       props: { title: 'Mostrini', isFocused: true, bodyColumns: 60, placement: 'dock' },
     })
     expect(await ui.find({ in: 'gioco', text: /Partita 1/ })).toBeTruthy()
+    // in cima al pannello: Claude sta lavorando, poi ha finito; i turni dei subagenti non contano
+    await ($ as any).turn.start({ text: 'ciao', turnId: 't1' })
+    expect(await ui.find({ text: /Claude sta lavorando/ })).toBeTruthy()
+    await ($ as any).turn.complete({ answer: 'fatto', durationMs: 5, isAborted: false, turnId: 'a1', agentId: 'aiutante', reason: 'answer' })
+    expect(await ui.find({ text: /Claude sta lavorando/ })).toBeTruthy()
+    await ($ as any).turn.complete({ answer: 'fatto', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(await ui.find({ text: /Claude ha finito: torna alla conversazione/ })).toBeTruthy()
     expect(await ui.find({ in: 'gioco', text: new RegExp(`versione ${VERSIONE.replace(/\./g, '\\.')}`) })).toBeTruthy()
     await ui.key({ in: 'gioco', key: '1' })
     expect(await ui.find({ in: 'gioco', text: /Braciotto/ })).toBeTruthy()
